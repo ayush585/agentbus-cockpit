@@ -1,0 +1,135 @@
+# Fork-only verification for StaysUp/agentbus-cockpit#20. Not part of the PR:
+# it lives on test/20-delivery-refused, one commit above the PR's commit.
+# main is upstream main 402976b; the patch is this branch's parent commit.
+name: verify-20
+
+on:
+  push:
+    branches: ['test/20-delivery-refused']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MAIN_SHA: 402976b796888fbe10369f6044f2d00e0b8030ef
+
+jobs:
+  regression-on-main:
+    name: The new test on main (must fail)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: patch
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: StaysUp/agentbus-cockpit
+          ref: ${{ env.MAIN_SHA }}
+          path: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.x'
+          cache: npm
+          cache-dependency-path: main/package-lock.json
+      - run: npm ci
+        working-directory: main
+      - name: refused.test.tsx on main
+        working-directory: main
+        run: |
+          git log -1 --format='main: %H %s'
+          cp ../patch/src/__tests__/refused.test.tsx src/__tests__/
+          set +e
+          npx vitest run src/__tests__/refused.test.tsx --reporter=verbose 2>&1 | tee ../main-refused.log
+          code=${PIPESTATUS[0]}
+          set -e
+          echo "vitest exit: $code"
+          if [ "$code" -eq 0 ]; then echo "::error::the new test passes on main, so it does not reproduce #20"; exit 1; fi
+          # Fails on its assertions (no notice), not on an import or a crash.
+          grep -E 'Tests +5 failed \(5\)' ../main-refused.log
+          grep -c 'AssertionError' ../main-refused.log || true
+
+  patch:
+    name: Patch (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20.x', '22.x']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: The trees
+        run: git log -2 --format='%H %s'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: refused.test.tsx on the patch
+        run: npx vitest run src/__tests__/refused.test.tsx --reporter=verbose
+      - run: npm test
+      - run: npm run build
+
+  screenshots:
+    name: Fixture API in Chromium, light and dark, main and patch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: patch
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: StaysUp/agentbus-cockpit
+          ref: ${{ env.MAIN_SHA }}
+          path: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.x'
+          cache: npm
+          cache-dependency-path: |
+            main/package-lock.json
+            patch/package-lock.json
+      - name: Build both
+        run: |
+          (cd main && npm ci && npm run build)
+          (cd patch && npm ci && npm run build)
+      - name: Playwright, in its own folder
+        run: |
+          mkdir shots && cd shots
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright@1
+          npx playwright install --with-deps chromium
+          cp ../patch/.github/verify-20/*.mjs .
+      - name: Serve
+        run: |
+          node shots/fixture-api.mjs > api.log 2>&1 &
+          (cd main && npx vite preview --host 127.0.0.1 --port 4174 --strictPort > ../main-preview.log 2>&1 &)
+          (cd patch && npx vite preview --host 127.0.0.1 --port 4173 --strictPort > ../patch-preview.log 2>&1 &)
+          for port in 8787 4173 4174; do
+            for i in $(seq 1 60); do curl -sS -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null && break; sleep 1; done
+            curl -sS -o /dev/null "http://127.0.0.1:$port/"
+          done
+      - name: main
+        id: main
+        continue-on-error: true
+        run: cd shots && node shots.mjs http://127.0.0.1:4174/ main main ../screenshots
+      - name: patch
+        run: cd shots && node shots.mjs http://127.0.0.1:4173/ patch patch ../screenshots
+      - name: main matched main's expected (no notice)
+        if: always()
+        run: test "${{ steps.main.outcome }}" = success
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-20
+          path: |
+            screenshots/
+            api.log
+          if-no-files-found: error
