@@ -57,36 +57,36 @@ jobs:
           echo "AssertionErrors: $(grep -c 'AssertionError' ../main-refused.txt || true)"
 
   request-count:
-    name: The request-count test x10 on ${{ matrix.tree }} (Node 22)
+    name: The request-count test, ${{ matrix.variant }} (Node 22)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        tree: [main, patch]
+        variant: [main, patch, no-read, no-stream, no-prop, no-render]
     steps:
       - uses: actions/checkout@v7
-        if: matrix.tree == 'patch'
         with:
+          path: patch
           persist-credentials: false
       - uses: actions/checkout@v7
-        if: matrix.tree == 'main'
+        if: matrix.variant == 'main'
         with:
           repository: StaysUp/agentbus-cockpit
           ref: ${{ env.MAIN_SHA }}
+          path: main
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '22.x'
           cache: npm
-      - run: npm ci
-      - name: Ten runs
+          cache-dependency-path: patch/package-lock.json
+      - name: Diagnose
         run: |
-          git log -1 --format='%H %s'
-          fails=0
-          for i in $(seq 1 10); do
-            if npx vitest run src/__tests__/start.test.tsx -t '200-turn session' > run.log 2>&1; then echo "run $i: pass"; else fails=$((fails+1)); echo "run $i: FAIL $(sed -E 's/\x1b\[[0-9;]*m//g' run.log | grep -m1 'AssertionError' || true)"; fi
-          done
-          echo "${{ matrix.tree }}: $fails of 10 failed"
+          tree=${{ matrix.variant == 'main' && 'main' || 'patch' }}
+          cp patch/.github/verify-20/diag.sh /tmp/diag.sh
+          cd "$tree"
+          npm ci
+          bash /tmp/diag.sh ${{ matrix.variant }}
 
   patch:
     name: Patch (Node ${{ matrix.node }})
