@@ -36,6 +36,10 @@ jobs:
           cache-dependency-path: main/package-lock.json
       - run: npm ci
         working-directory: main
+      - name: npm test on main (the baseline)
+        working-directory: main
+        continue-on-error: true
+        run: npm test
       - name: refused.test.tsx on main
         working-directory: main
         run: |
@@ -48,8 +52,41 @@ jobs:
           echo "vitest exit: $code"
           if [ "$code" -eq 0 ]; then echo "::error::the new test passes on main, so it does not reproduce #20"; exit 1; fi
           # Fails on its assertions (no notice), not on an import or a crash.
-          grep -E 'Tests +5 failed \(5\)' ../main-refused.log
-          grep -c 'AssertionError' ../main-refused.log || true
+          sed -E 's/\x1b\[[0-9;]*m//g' ../main-refused.log > ../main-refused.txt
+          grep -E 'Tests +5 failed \(5\)' ../main-refused.txt
+          echo "AssertionErrors: $(grep -c 'AssertionError' ../main-refused.txt || true)"
+
+  request-count:
+    name: The request-count test x10 on ${{ matrix.tree }} (Node 22)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [main, patch]
+    steps:
+      - uses: actions/checkout@v7
+        if: matrix.tree == 'patch'
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.tree == 'main'
+        with:
+          repository: StaysUp/agentbus-cockpit
+          ref: ${{ env.MAIN_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.x'
+          cache: npm
+      - run: npm ci
+      - name: Ten runs
+        run: |
+          git log -1 --format='%H %s'
+          fails=0
+          for i in $(seq 1 10); do
+            if npx vitest run src/__tests__/start.test.tsx -t '200-turn session' > run.log 2>&1; then echo "run $i: pass"; else fails=$((fails+1)); echo "run $i: FAIL $(sed -E 's/\x1b\[[0-9;]*m//g' run.log | grep -m1 'AssertionError' || true)"; fi
+          done
+          echo "${{ matrix.tree }}: $fails of 10 failed"
 
   patch:
     name: Patch (Node ${{ matrix.node }})
