@@ -7,6 +7,7 @@ import {
   CallContext,
   CockpitEvent,
   DataSource,
+  DeliveryRefusal,
   AgentFields,
   Harness,
   ModelList,
@@ -44,6 +45,7 @@ import {
 import { FolderInfo } from './folders';
 import { Compaction, ConfigFound, FoundPath, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
+import { refusalOf, REFUSED_KIND } from './refused';
 import { ApiTurn } from './jobs';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
 
@@ -677,13 +679,24 @@ export class LiveDataSource implements DataSource {
   }
 
   // GET /api/v0/sessions/<id>/events?kind=<the command kinds>: the session's
-  // "!" command events from before AgentBus 0.5, read-only, oldest first,
-  // paged by next_after until it is null.
+  // "!" command events from before AgentBus 0.5, read-only, oldest first.
   async getCommands(sessionId: string): Promise<ShellRun[]> {
-    const out: ShellRun[] = [];
+    return this.kindEvents(sessionId, COMMAND_KINDS, shellRun);
+  }
+
+  // GET /api/v0/sessions/<id>/events?kind=delivery.refused: the replies
+  // refused delivery to the session, oldest first.
+  async getRefusals(sessionId: string): Promise<DeliveryRefusal[]> {
+    return this.kindEvents(sessionId, [REFUSED_KIND], refusalOf);
+  }
+
+  // One session's events of kinds, each through as (null leaves it out),
+  // paged by next_after until it is null.
+  private async kindEvents<T>(sessionId: string, kinds: string[], as: (e: CockpitEvent) => T | null): Promise<T[]> {
+    const out: T[] = [];
     let cursor: { store: string; after: number } | null = null;
     for (;;) {
-      const params = new URLSearchParams({ kind: COMMAND_KINDS.join(','), limit: '1000' });
+      const params = new URLSearchParams({ kind: kinds.join(','), limit: '1000' });
       if (cursor) {
         params.set('store', cursor.store);
         params.set('after', String(cursor.after));
@@ -694,7 +707,7 @@ export class LiveDataSource implements DataSource {
       if (!res.ok) throw new Error(await apiError(res));
       const data = await res.json();
       for (const e of (data.events || []) as CockpitEvent[]) {
-        const r = shellRun(e);
+        const r = as(e);
         if (r) out.push(r);
       }
       if (data.next_after === null || data.next_after === undefined) return out;

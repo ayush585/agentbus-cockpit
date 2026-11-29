@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
 import { harnessName, turnNotes } from '../data/turns';
-import { Level, QueuedTurn, SavedAgent, SessionDetail, ShellRun, Started, Turn, TurnDetail, Answer } from '../types';
+import { DeliveryRefusal, Level, QueuedTurn, SavedAgent, SessionDetail, ShellRun, Started, Turn, TurnDetail, Answer } from '../types';
 import { useNow } from '../utils/useNow';
 import { Markdown } from './Markdown';
 import { formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
@@ -127,6 +127,10 @@ interface ConvoColumnProps {
   // read-only between its turns. A "!" message now goes to the agent like
   // any other: it runs the command with its own shell tool.
   commands?: ShellRun[];
+  // The replies refused delivery to this session (delivery.refused), oldest
+  // first: each shows its reason between the turns, after the turn that
+  // started before it. None is a turn.
+  refusals?: DeliveryRefusal[];
   // Back to the Sessions column, on a narrow screen (src/columns.ts).
   onBack?: () => void;
   // True when the session is archived (hidden from the default list). Only a
@@ -398,6 +402,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   applyBar,
   approvals,
   commands,
+  refusals,
   onBack,
   archived,
   onArchiveSession,
@@ -904,6 +909,13 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
 
   // Each "!" command goes after the turn that started before it.
   const placed = commandsAfter(session.turnsList, commands ?? []);
+  // Each refused delivery goes after the turn that started before it.
+  const refusedAt = commandsAfter(session.turnsList, refusals ?? []);
+  const refusedRow = (r: DeliveryRefusal) => (
+    <Notice key={r.id} kind="error" className="delivery-refused" title={new Date(r.time).toLocaleString()}>
+      A reply was not delivered{r.error ? `: ${r.error}` : ''}
+    </Notice>
+  );
 
   // One line per piece of asked work, in the Waiting on list above the
   // message box: queued, then running, gone when it ends.
@@ -999,6 +1011,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       <div id="c-msgs" ref={msgsRef} onScroll={onMsgsScroll}>
         <div className="c-in" ref={contentRef}>
           {placed.get(-1)?.map((r) => <ShellEntry key={r.id} run={r} />)}
+          {refusedAt.get(-1)?.map(refusedRow)}
           {refusedAfter(0).map(pendingRow)}
           {session.turnsList.map((turn, ti) => {
             const isSelected = selectedTurn?.id === turn.id;
@@ -1177,6 +1190,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   </div>
                 </div>
                 {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
+                {refusedAt.get(ti)?.map(refusedRow)}
                 {(agentCommands ?? []).filter((c) => c.turn === turn.id).map((c) => (
                   <CommandLine key={c.id} c={c} onStop={onStopCommand} />
                 ))}

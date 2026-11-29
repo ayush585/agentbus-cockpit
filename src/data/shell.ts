@@ -53,9 +53,10 @@ export function addRun(list: ShellRun[] | undefined, run: ShellRun): ShellRun[] 
 }
 
 // Where each command goes in the conversation: after the last turn that
-// started before it was queued. Index -1 is before the first turn.
-export function commandsAfter(turns: Turn[], runs: ShellRun[]): Map<number, ShellRun[]> {
-  const out = new Map<number, ShellRun[]>();
+// started before it was queued. Index -1 is before the first turn. Anything
+// else with a time (a refused delivery) is placed the same way.
+export function commandsAfter<T extends { time: string; queuedAt?: string }>(turns: Turn[], runs: T[]): Map<number, T[]> {
+  const out = new Map<number, T[]>();
   for (const r of runs) {
     const at0 = ms(r.queuedAt ?? r.time);
     let at = -1;
