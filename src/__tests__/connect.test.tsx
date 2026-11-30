@@ -168,11 +168,12 @@ describe('Connect screen', () => {
     const paths = svc.calls.map((c) => new URL(c.url).pathname);
     expect(paths).toContain('/api/v0/events');
     expect(paths).toContain('/api/v0/turns');
-    // One turn's events, or only the session's "!" commands from before 0.5, never the
-    // whole session's.
+    // One turn's events, or only the session's "!" commands from before 0.5, or
+    // only its refused deliveries, never the whole session's.
     const eventReads = svc.calls.map((c) => new URL(c.url)).filter((u) => u.pathname === '/api/v0/sessions/live-abc/events');
     expect(eventReads.length).toBeGreaterThan(0);
-    expect(eventReads.every((u) => u.searchParams.get('turn') === 'T1' || (u.searchParams.get('kind') ?? '').startsWith('command.'))).toBe(true);
+    const byKind = (u: URL) => (u.searchParams.get('kind') ?? '').startsWith('command.') || u.searchParams.get('kind') === 'delivery.refused';
+    expect(eventReads.every((u) => u.searchParams.get('turn') === 'T1' || byKind(u))).toBe(true);
     expect(svc.calls.every((c) => c.auth === `Bearer ${TOKEN}`)).toBe(true);
     r.unmount();
   });
