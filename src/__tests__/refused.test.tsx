@@ -75,6 +75,7 @@ function fakeService(events: CockpitEvent[]) {
   const enc = new TextEncoder();
   const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
   let store = 'st_1';
+  let pendingTurns: Promise<void> | undefined;
   let seq = 0;
   for (const e of events) e.seq = ++seq;
   const rows = [rowOf('s1', '2026-11-05T09:10:00Z'), rowOf('s2', '2026-11-05T09:05:00Z')];
@@ -85,6 +86,7 @@ function fakeService(events: CockpitEvent[]) {
     reqs.push(p + url.search);
     if (p === '/api/v0/sessions') return json({ store, seq, sessions: rows });
     if (p === '/api/v0/turns' && method === 'GET') {
+      await pendingTurns;
       return json({ store, seq, turns: apiTurns(url.searchParams.get('session') ?? '', events), next_before: null });
     }
     const m = p.match(/^\/api\/v0\/sessions\/([^/]+)\/events$/);
@@ -119,8 +121,9 @@ function fakeService(events: CockpitEvent[]) {
       for (const c of streams) c.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`));
     });
   };
-  const replaceStore = (replacement: CockpitEvent[]) => {
+  const replaceStore = (replacement: CockpitEvent[], waitForTurns?: Promise<void>) => {
     store = 'st_2';
+    pendingTurns = waitForTurns;
     events = replacement;
     seq = 0;
     for (const e of replacement) e.seq = ++seq;
@@ -211,18 +214,26 @@ describe('A refused delivery', () => {
   it('shows only refusals from the replacement store, even if an event id is reused', async () => {
     const svc = fakeService([...finishedTurn('s1', 'T1', 'old reply'), refusal(), refusal('s1', 'old_only')]);
     const r = await mount(svc, 1);
+    let resumeTurns!: () => void;
+    const pendingTurns = new Promise<void>((resolve) => { resumeTurns = resolve; });
     try {
       expect(notices(r)).toHaveLength(2);
       const replacement = { ...refusal(), error: 'New refusal reason' };
       await act(async () => {
-        svc.replaceStore([...finishedTurn('s1', 'T1', 'new reply'), replacement]);
+        svc.replaceStore([...finishedTurn('s1', 'T3', 'new reply'), replacement], pendingTurns);
         await vi.waitFor(() => expect(svc.reqs.some((req) => req.startsWith('/api/v0/events?store=st_2&'))).toBe(true));
       });
       await settle();
+      expect(r.container.querySelector('#convo')?.textContent).toContain('old reply');
+      expect(notices(r)).toEqual([]);
+      await act(async () => { resumeTurns(); });
+      await settle();
+      expect(r.container.querySelector('#convo')?.textContent).toContain('new reply');
       expect(notices(r)).toEqual(['A reply was not delivered: New refusal reason']);
       expect(turnHeads(r)).toEqual(['Turn 1']);
     } finally {
       r.unmount();
+      resumeTurns();
     }
   });
 

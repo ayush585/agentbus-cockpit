@@ -1572,6 +1572,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         archived: (archivedOverride.get(shown.session.id) ?? !!shownRow?.archived) || undefined,
       }
     : null;
+  // A replacement store can deliver notices before its turn list arrives.
+  // Keep them off the old conversation while that list is still on screen.
+  const refusalsMatchConversation = refusalStore.current === undefined || refusalStore.current === shown?.cursor.store;
 
   // The conversation on screen's apply preview, read when it opens.
   const previewSession = sessionView?.id ?? null;
@@ -1927,7 +1930,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           onArchiveSession={archiveSession}
           onExport={exportSession}
           commands={commandsBySession[sessionView.id]}
-          refusals={refusalsBySession[sessionView.id]}
+          refusals={refusalsMatchConversation ? refusalsBySession[sessionView.id] : undefined}
           approvals={<ApprovalsPanel dataSource={dataSource} sessionId={sessionView.id} />}
           onBack={() => columns.back('convo')}
         />
