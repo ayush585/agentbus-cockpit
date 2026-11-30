@@ -74,6 +74,7 @@ function fakeService(events: CockpitEvent[]) {
   const reqs: string[] = [];
   const enc = new TextEncoder();
   const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+  let store = 'st_1';
   let seq = 0;
   for (const e of events) e.seq = ++seq;
   const rows = [rowOf('s1', '2026-11-05T09:10:00Z'), rowOf('s2', '2026-11-05T09:05:00Z')];
@@ -82,9 +83,9 @@ function fakeService(events: CockpitEvent[]) {
     const method = init?.method ?? 'GET';
     const p = url.pathname;
     reqs.push(p + url.search);
-    if (p === '/api/v0/sessions') return json({ store: 'st_1', seq, sessions: rows });
+    if (p === '/api/v0/sessions') return json({ store, seq, sessions: rows });
     if (p === '/api/v0/turns' && method === 'GET') {
-      return json({ store: 'st_1', seq, turns: apiTurns(url.searchParams.get('session') ?? '', events), next_before: null });
+      return json({ store, seq, turns: apiTurns(url.searchParams.get('session') ?? '', events), next_before: null });
     }
     const m = p.match(/^\/api\/v0\/sessions\/([^/]+)\/events$/);
     if (m) {
@@ -93,9 +94,10 @@ function fakeService(events: CockpitEvent[]) {
       const list = events.filter(
         (e) => e.session === m[1] && (turn ? e.turn === turn : kinds ? kinds.includes(e.kind) : true)
       );
-      return json({ store: 'st_1', events: list, next_after: null });
+      return json({ store, events: list, next_after: null });
     }
     if (p === '/api/v0/events') {
+      if (url.searchParams.get('store') !== store) return json({ error: 'store changed' }, 409);
       const stream = new ReadableStream<Uint8Array>({
         start(c) {
           streams.push(c);
@@ -117,16 +119,23 @@ function fakeService(events: CockpitEvent[]) {
       for (const c of streams) c.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`));
     });
   };
-  return { fn, reqs, push };
+  const replaceStore = (replacement: CockpitEvent[]) => {
+    store = 'st_2';
+    events = replacement;
+    seq = 0;
+    for (const e of replacement) e.seq = ++seq;
+    for (const c of streams.splice(0)) c.close();
+  };
+  return { fn, reqs, push, replaceStore };
 }
 
 async function settle() {
   for (let i = 0; i < 6; i++) await flush();
 }
 
-async function mount(svc: ReturnType<typeof fakeService>) {
+async function mount(svc: ReturnType<typeof fakeService>, retryBaseMs?: number) {
   vi.stubGlobal('fetch', svc.fn);
-  const r = await render(<App dataSource={new LiveDataSource({ baseUrl: BASE, token: 't' })} />);
+  const r = await render(<App dataSource={new LiveDataSource({ baseUrl: BASE, token: 't', retryBaseMs })} />);
   await settle();
   return r;
 }
@@ -197,6 +206,24 @@ describe('A refused delivery', () => {
     expect(notices(again)).toEqual([`A reply was not delivered: ${CAP}`]);
     expect(turnHeads(again)).toEqual(['Turn 1']);
     again.unmount();
+  });
+
+  it('shows only refusals from the replacement store, even if an event id is reused', async () => {
+    const svc = fakeService([...finishedTurn('s1', 'T1', 'old reply'), refusal(), refusal('s1', 'old_only')]);
+    const r = await mount(svc, 1);
+    try {
+      expect(notices(r)).toHaveLength(2);
+      const replacement = { ...refusal(), error: 'New refusal reason' };
+      await act(async () => {
+        svc.replaceStore([...finishedTurn('s1', 'T1', 'new reply'), replacement]);
+        await vi.waitFor(() => expect(svc.reqs.some((req) => req.startsWith('/api/v0/events?store=st_2&'))).toBe(true));
+      });
+      await settle();
+      expect(notices(r)).toEqual(['A reply was not delivered: New refusal reason']);
+      expect(turnHeads(r)).toEqual(['Turn 1']);
+    } finally {
+      r.unmount();
+    }
   });
 
   it('stays with its own session: another session never shows it, on a switch or while it streams', async () => {

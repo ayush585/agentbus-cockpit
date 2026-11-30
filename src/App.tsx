@@ -633,14 +633,16 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // is shown and when the stream starts over; the stream adds the new ones.
   // The same event from both is one entry (addRefusal keeps one per id).
   const [refusalsBySession, setRefusalsBySession] = useState<Record<string, DeliveryRefusal[]>>({});
+  const refusalStore = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (selectedSessionId === null || !dataSource.getRefusals) return;
     let active = true;
     const id = selectedSessionId;
+    const gen = snapshotGen.current;
     dataSource
       .getRefusals(id)
       .then((list) => {
-        if (!active) return;
+        if (!active || gen !== snapshotGen.current) return;
         setRefusalsBySession((m) => ({ ...m, [id]: list.reduce((cur, r) => addRefusal(cur, r), m[id] ?? []) }));
       })
       .catch((err) => console.warn(`Reading the refused deliveries of ${id} failed:`, err));
@@ -763,6 +765,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       (snapshot, cursor) => {
         snapshotGen.current++;
         takeList({ sessions: snapshot, store: cursor?.store, seq: cursor?.seq }, true);
+        if (cursor && refusalStore.current !== cursor.store) {
+          // Session and event IDs are scoped to the store that issued them.
+          refusalStore.current = cursor.store;
+          setRefusalsBySession({});
+        }
         // The stream starts over: the live turns are read again from it.
         liveTurnsRef.current = {};
         setLiveTurns({});
