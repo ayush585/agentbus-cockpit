@@ -1236,6 +1236,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                     <CommandLine c={turnCommand(turn)} onStop={onStopAsked} />
                   </div>
                   {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
+                  {refusedAt.get(ti)?.map(refusedRow)}
                   {refusedAfter(ti + 1).map(pendingRow)}
                 </React.Fragment>
               );

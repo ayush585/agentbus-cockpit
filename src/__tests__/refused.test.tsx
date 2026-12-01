@@ -33,10 +33,10 @@ function rowOf(id: string, last: string) {
 }
 
 // One finished turn of session.
-function finishedTurn(session: string, turn: string, reply: string): CockpitEvent[] {
+function finishedTurn(session: string, turn: string, reply: string, agent = 'claude'): CockpitEvent[] {
   return [
     ev({ session, kind: 'run.started', turn, hold: `h_${turn}` }),
-    ev({ session, kind: 'turn.started', turn, text: 'hello', agent: 'claude', folder: '/w' }),
+    ev({ session, kind: 'turn.started', turn, text: 'hello', agent, folder: '/w' }),
     ev({ session, kind: 'model.requested', turn, exchange: `x_${turn}` }),
     ev({ session, kind: 'model.responded', turn, exchange: `x_${turn}`, status: 200, text: reply }),
     ev({ session, kind: 'run.ended', turn, hold: `h_${turn}`, exit_code: 0 }),
@@ -182,6 +182,20 @@ describe('A refused delivery', () => {
     expect(notices(r)).toEqual([`A reply was not delivered: ${CAP}`]);
     expect(turnHeads(r)).toEqual(['Turn 1']);
     r.unmount();
+  });
+
+  it('shows a refusal after a shell turn, outside the command row', async () => {
+    const svc = fakeService([...finishedTurn('s1', 'T1', 'hi there'), ...finishedTurn('s1', 'T2', 'command done', 'shell'), refusal()]);
+    const r = await mount(svc);
+    try {
+      const command = r.container.querySelector('#convo .cmd-turn[data-turn="T2"]');
+      expect(command).not.toBeNull();
+      expect(notices(r)).toEqual([`A reply was not delivered: ${CAP}`]);
+      expect(command?.nextElementSibling?.classList.contains('delivery-refused')).toBe(true);
+      expect(turnHeads(r)).toEqual(['Turn 1']);
+    } finally {
+      r.unmount();
+    }
   });
 
   it('read on open and streamed again is shown once: the event id is the key', async () => {
