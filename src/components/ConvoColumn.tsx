@@ -3,7 +3,7 @@ import { ArrowDown } from 'lucide-react';
 import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
 import { harnessName, neverStarted, turnNotes } from '../data/turns';
 import { programOf } from '../data/program';
-import { Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnDetail, Answer } from '../types';
+import { Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnDetail, Answer, TurnWaitingFor } from '../types';
 import { useNow } from '../utils/useNow';
 import { Markdown } from './Markdown';
 import { formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
@@ -15,7 +15,7 @@ import { bangLine, commandEnded, turnCommand } from '../data/commands';
 import { PencilIcon, TitleEdit } from './TitleEdit';
 import { ChevIcon, DownIcon, SessionStatus } from './Icons';
 import { CommandLine } from './CommandLine';
-import { ApiCommand } from '../data/jobs';
+import { ApiCommand, waitingForText } from '../data/jobs';
 import { ShellEntry } from './ShellEntry';
 import { Button, Select } from './Controls';
 import { Notice } from './Notice';
@@ -288,6 +288,7 @@ export interface Pending {
   turnsAtSend: number;
   state: 'sending' | 'queued' | 'accepted' | 'failed';
   ahead?: number;
+  waiting_for?: TurnWaitingFor;
   // When the service answered queued, on the steady local clock (steadyNow).
   queuedAt?: number;
   // The turn's id, once the service answered.
@@ -364,6 +365,7 @@ export interface QueuedRow {
   key?: string;
   agent?: string;
   ahead?: number;
+  waiting_for?: TurnWaitingFor;
   prompt?: string;
   // Asked by AgentBus (a delivered result) or another agent, not the person:
   // it shows in the queue, and the person may not edit or cancel it.
@@ -657,6 +659,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       turnsAtSend: session.turnsList.length,
       state: 'queued',
       ahead: q.ahead,
+      waiting_for: q.waiting_for,
       turn: q.id,
       agent: q.agent,
       fromRecord: true,
@@ -666,6 +669,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     });
   }
   const aheadOf = new Map((queuedTurns ?? []).map((q) => [q.id, q.ahead]));
+  const waitingOf = new Map((queuedTurns ?? []).map((q) => [q.id, q.waiting_for]));
   // A message the browser marked failed (the service took it but its answer
   // did not come back) that the record lists as queued by its key is that
   // queued turn: it shows as queued, with the turn's id and place in line,
@@ -677,8 +681,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // does not list yet (just sent, or failed) goes at the end.
   const asOwn = (p: Pending): Pending => {
     const q = p.state === 'failed' && !p.turn ? queuedByKey.get(p.key) : undefined;
-    if (q && !session.turnsList.some((t) => t.id === q.id)) return { ...p, state: 'queued', turn: q.id, ahead: q.ahead, error: undefined, queuedAt: undefined };
-    return p.state === 'queued' && p.turn && aheadOf.has(p.turn) ? { ...p, ahead: aheadOf.get(p.turn) } : p;
+    if (q && !session.turnsList.some((t) => t.id === q.id)) return { ...p, state: 'queued', turn: q.id, ahead: q.ahead, waiting_for: q.waiting_for, error: undefined, queuedAt: undefined };
+    return p.state === 'queued' && p.turn && aheadOf.has(p.turn) ? { ...p, ahead: aheadOf.get(p.turn), waiting_for: waitingOf.get(p.turn) } : p;
   };
   const ownByTurn = new Map<string, Pending>();
   for (const p of pending) {
@@ -877,7 +881,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     const set = (patch: Partial<Pending>) => setPending((list) => list.map((x) => (x.key === p.key ? { ...x, ...patch } : x)));
     try {
       const started = await onSend!(line ?? p.prompt, p.agent, p.key);
-      if (started && started.state === 'queued') set({ state: 'queued', ahead: started.ahead, turn: started.turn, queuedAt: steadyNow() });
+      if (started && started.state === 'queued') set({ state: 'queued', ahead: started.ahead, waiting_for: started.waiting_for, turn: started.turn, queuedAt: steadyNow() });
       else set({ state: 'accepted', turn: started ? started.turn : undefined });
     } catch (err) {
       set({ state: 'failed', error: refusalText((err as Error).message, p.agent, nextName) });
@@ -939,6 +943,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
           if (!active) return;
           if (st.ended && st.failed)
             setPending((list) => list.map((x) => (x.turn === turn && x.state === 'queued' ? { ...x, state: 'failed', error: st.why } : x)));
+          else
+            setPending((list) => list.map((x) => (x.turn === turn && x.state === 'queued' ? { ...x, waiting_for: st.waiting_for } : x)));
         } catch {
           // A read that fails is tried again on the next tick.
         }
@@ -1018,11 +1024,11 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             {p.state === 'sending'
               ? STATE.sending
               : p.state === 'queued'
-                ? p.ahead
+                ? waitingForText(p.waiting_for) ?? (p.ahead
                   ? `${STATE.queued} · runs after ${p.ahead === 1 ? 'the running turn' : `${p.ahead} turns`}`
                   : p.queuedAt !== undefined && steadyNow() - p.queuedAt < RUNNER_WAIT_MS
                     ? `${STATE.waiting} for ${p.agent === SHELL_HARNESS ? 'the command' : 'the agent'}`
-                    : `${STATE.queued} · waiting for a runner`
+                    : `${STATE.queued} · waiting for a runner`)
                 : `${STATE.waiting} for ${p.agent === SHELL_HARNESS ? 'the command' : 'the agent'}`}
           </span>
           {p.state === 'queued' && p.turn && onCancelQueued && !p.byOthers && (
@@ -1463,7 +1469,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               const turnLine = (t: AskedWork) =>
                 t.state === 'running'
                   ? `running${t.sinceMs !== undefined ? ` · ${formatElapsed(now - t.sinceMs)}` : ''}`
-                  : `queued · ${t.ahead ? `runs after ${t.ahead === 1 ? 'the running turn' : `${t.ahead} turns`}` : 'waiting to start'}`;
+                  : waitingForText(t.waiting_for) ?? `queued · ${t.ahead ? `runs after ${t.ahead === 1 ? 'the running turn' : `${t.ahead} turns`}` : 'waiting to start'}`;
               return (
                 <div key={g.id} className="wait-group" data-session={g.id}>
                   <div className="wait-row" data-type="agent" data-state={w.state}>

@@ -1,6 +1,6 @@
 import { CommandsTable } from './CommandLine';
 import { commandEnded } from '../data/commands';
-import { ApiCommand, ApiTurn } from '../data/jobs';
+import { ApiCommand, ApiTurn, waitingForText } from '../data/jobs';
 import type { WorkspaceOutcome } from '../data/outcome';
 import React, { useEffect, useState } from 'react';
 import { CloseState, PendingMachine, RunnerHarness, RunnerInfo, WorkspaceRow } from '../types';
@@ -637,7 +637,7 @@ const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleO
               <tr key={t.id} data-turn={t.id}>
                 <td>{what(t)}</td>
                 <td className="dim">
-                  {t.ahead ? `${plural(t.ahead, 'earlier turn')} of its session` : 'for a free runner'}
+                  {waitingForText(t.waiting_for) ?? (t.ahead ? `${plural(t.ahead, 'earlier turn')} of its session` : 'for a free runner')}
                 </td>
                 <td className="t">{formatAgo(t.asked) || '—'}</td>
               </tr>

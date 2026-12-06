@@ -5,7 +5,7 @@ import { STATE } from '../words';
 // stopped. agentbus's OpenAPI description (/api/v0/openapi.json) is the
 // contract.
 
-import { Usage } from '../types';
+import { TurnWaitingFor, Usage } from '../types';
 import type { ApiOrigin } from './turns';
 
 export type QueueState = 'queued' | 'running' | 'finished' | 'failed' | 'stopped';
@@ -42,6 +42,7 @@ export interface ApiTurn {
   state: QueueState;
   // For a queued turn: how many of its session's turns are before it.
   ahead?: number;
+  waiting_for?: TurnWaitingFor;
   stopped?: boolean;
   // True when a Discard dropped this turn's file changes, from the record.
   discarded?: boolean;
@@ -64,6 +65,7 @@ export interface QueueStarted {
   turn: string;
   state: 'running' | 'queued';
   ahead?: number;
+  waiting_for?: TurnWaitingFor;
   existing?: boolean;
   base_url?: string;
 }
@@ -131,6 +133,12 @@ export interface ApiCommand {
 }
 
 export const ENDED: ReadonlySet<QueueState> = new Set(['finished', 'failed', 'stopped']);
+
+// Only explain blockers the API names; do not infer one from the runner list.
+export function waitingForText(waiting?: TurnWaitingFor): string | undefined {
+  if (waiting?.reason !== 'copy_machine_offline') return undefined;
+  return `Waiting for ${waiting.name || waiting.machine} — it holds the workspace copy. Bring it online.`;
+}
 
 export function ended(t: { state: string }): boolean {
   return ENDED.has(t.state as QueueState);

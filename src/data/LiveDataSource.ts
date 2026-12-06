@@ -373,7 +373,7 @@ export class LiveDataSource implements DataSource {
     const started = !!t.started_seq;
     const failed = ended && !started && t.state !== 'finished';
     const why = t.error || (t.state === 'stopped' ? 'stopped before it started' : `the turn ${t.state}`);
-    return { ended, failed, why: failed ? why : undefined };
+    return { ended, failed, why: failed ? why : undefined, waiting_for: t.state === 'queued' ? t.waiting_for : undefined };
   }
 
   // GET /api/v0/turns/<id>?session=<id>: the whole prompt and reply of one

@@ -4,8 +4,8 @@
 // the turn list (GET /api/v0/turns, read every few seconds), which carries a
 // queued turn before any event of it is recorded. Nothing new is asked of the
 // service.
-import { CockpitEvent, SessionSummary } from '../types';
-import { ApiOn, ApiTurn } from './jobs';
+import { CockpitEvent, SessionSummary, TurnWaitingFor } from '../types';
+import { ApiOn, ApiTurn, waitingForText } from './jobs';
 import { pairToolCalls } from './turns';
 import { formatElapsed, RUNNER_WAIT_MS, steadyNow } from './liveStatus';
 
@@ -33,6 +33,7 @@ export interface AskedWork {
   // the asked session's turns are before it, and behind the one directly
   // before it (its number and state) when the turn list has it.
   ahead?: number;
+  waiting_for?: TurnWaitingFor;
   behind?: { turn: string; number?: number; state: string };
   // The turn's place in its session's queue (the turn list's own order), its
   // number, and whether AgentBus delivered it (a result) rather than a person
@@ -54,10 +55,10 @@ export function blockerOf(t: ApiTurn, turns: ApiTurn[]): AskedWork['behind'] {
 }
 
 // Why a queued turn waits, from its fields and its session's turns.
-function waitOf(t: ApiTurn | undefined, turns: ApiTurn[]): Pick<AskedWork, 'ahead' | 'behind'> {
+function waitOf(t: ApiTurn | undefined, turns: ApiTurn[]): Pick<AskedWork, 'ahead' | 'behind' | 'waiting_for'> {
   if (!t || t.state !== 'queued') return {};
   const ahead = typeof t.ahead === 'number' && t.ahead > 0 ? t.ahead : undefined;
-  return ahead ? { ahead, behind: blockerOf(t, turns) } : {};
+  return { waiting_for: t.waiting_for, ...(ahead ? { ahead, behind: blockerOf(t, turns) } : {}) };
 }
 
 // The work `session` waits on that is queued or running, oldest first.
@@ -192,6 +193,8 @@ export function queuedWaitMs(id: string, at = steadyNow()): number {
 // waiting for a runner". With no waitedMs it names the runner at once.
 export function askedLine(w: AskedWork, name: string, review: boolean, askerRunning: boolean, now: number, waitedMs?: number): string {
   if (w.state === 'queued') {
+    const waiting = waitingForText(w.waiting_for);
+    if (waiting) return waiting;
     if (askerRunning) return `${name}${review ? ' review' : ''} queued · starts when this turn ends`;
     // Behind its own session's earlier turns: says which, from the turn list.
     if (w.ahead) {
@@ -243,6 +246,8 @@ export function askedDoing(w: AskedWork, review: boolean, askerRunning: boolean,
     return w.sinceMs !== undefined ? `${what} ${formatElapsed(now - w.sinceMs)}` : what;
   }
   const q = review ? 'review queued' : 'queued';
+  const waiting = waitingForText(w.waiting_for);
+  if (waiting) return waiting;
   if (askerRunning) return `${q} · starts when this turn ends`;
   if (w.ahead) {
     const b = w.behind;

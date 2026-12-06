@@ -624,6 +624,14 @@ export interface TurnChangesPage {
   next_before: number | null;
 }
 
+// A queued turn's current blocker, supplied by the API. Older services omit it.
+export interface TurnWaitingFor {
+  reason: string;
+  machine: string;
+  runner: string;
+  name: string;
+}
+
 // The reply to POST /api/v0/turns: the session, and the turn it started.
 // Every event of that turn carries the turn id.
 export interface Started {
@@ -634,6 +642,7 @@ export interface Started {
   // says how many), or for a runner.
   state: 'running' | 'queued';
   ahead?: number;
+  waiting_for?: TurnWaitingFor;
   // The idempotency key had made this turn already.
   existing?: boolean;
   base_url?: string;
@@ -645,6 +654,7 @@ export interface QueuedTurn {
   ended: boolean;
   failed: boolean;
   why?: string;
+  waiting_for?: TurnWaitingFor;
 }
 
 // GET /api/v0/turns/<turn>/calls/<exchange>: what one model call sent, split into
