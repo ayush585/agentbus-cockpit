@@ -47,6 +47,9 @@ interface ConvoColumnProps {
   // message's idempotency_key, which its turn carries. A message sent while
   // a turn runs is queued behind it: the answer says queued.
   onSend?: (prompt: string, agent: string | undefined, key: string) => Promise<Started | undefined | void>;
+  // Carry a failed first message into a fresh composer, without sending it.
+  onRecoverFirst?: (turn: Turn) => Promise<void>;
+  onSettings?: () => void;
   // Reads a queued message's turn by its id, so one that ends without
   // starting shows as failed rather than queued for good.
   queuedTurn?: (session: string, turn: string) => Promise<QueuedTurn>;
@@ -419,6 +422,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   resumable,
   open,
   onSend,
+  onRecoverFirst,
+  onSettings,
   onStop,
   onCancelQueued,
   onNearTurns,
@@ -461,6 +466,22 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const sessionFolder = folderLabel(session.folder, sessionFolderRef(session), folders);
   const turnFolder = (t: Turn) => folderLabel(t.folder, t.folderRef, folders);
   const [draft, setDraft] = useState(savedDraft ?? '');
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const firstFailed = session.turns === 1 && session.turnsList.length === 1 && session.turnsList[0].state === 'failed'
+    ? session.turnsList[0] : null;
+  const recoverFirst = async () => {
+    if (!firstFailed || !onRecoverFirst || recovering) return;
+    setRecovering(true);
+    setRecoveryError(null);
+    try {
+      await onRecoverFirst(firstFailed);
+    } catch (err) {
+      setRecoveryError((err as Error).message);
+    } finally {
+      setRecovering(false);
+    }
+  };
   useEffect(() => {
     onDraftChange?.(session.id, draft);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1622,6 +1643,15 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
           </div>
         )}
         {sendError && <Notice kind="error">{sendError}</Notice>}
+        {firstFailed && onRecoverFirst && (
+          <div className="reply-foot">
+            {onSettings && <Button kind="link" onClick={onSettings}>Open Settings</Button>}
+            <Button kind="link" onClick={recoverFirst} disabled={recovering}>
+              {recovering ? 'Reading message…' : 'Use message in new session'}
+            </Button>
+          </div>
+        )}
+        {recoveryError && <Notice kind="error">{recoveryError}</Notice>}
       </div>
     </main>
   );

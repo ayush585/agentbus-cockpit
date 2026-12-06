@@ -1306,6 +1306,109 @@ describe('New session: name, no first message, folders', () => {
 });
 
 describe('The prompt box', () => {
+  // First-turn recovery finding: gpbcom, AgentBus #57:
+  // https://github.com/StaysUp/agentbus/issues/57#issuecomment-7309957049
+  it.each([true, false])('keeps the original first message and workspace in a fresh composer (resumable=%s), with Send explicit', async (resumable) => {
+    const prompt = 'Keep this exact prompt.\n  café <system-reminder>literal text</system-reminder>';
+    const svc = fakeService({
+      sessions: [row('s1', { workspace: 'ws_original', folder_ref: 'fld_1', mode: 'sandbox', resumable, first_agent_id: 'claude' })],
+      events: { s1: oneTurn('s1', prompt) },
+      turnFields: { 'T1-s1': { agent: 'claude', state: 'failed', error: 'sign-in expired', prompt } },
+      folders: [{ ref: 'fld_1', name: 'original-folder', machine: 'machine_a' }],
+      agents: AGENTS,
+    });
+    const r = await mount(svc);
+    const action = (name: string) => Array.from(r.container.querySelectorAll('button')).find((b) => b.textContent === name)!;
+    const writes = () => svc.reqs.filter((q) => q.method === 'POST');
+    try {
+      await click(action('Open Settings'));
+      await settle();
+      expect(window.location.pathname).toBe('/settings');
+      // The real Settings routes are not part of this fake. Its navigation
+      // still takes the person back, with the failed record intact.
+      await click(r.container.querySelector('a[href="/"]'));
+      await settle();
+      await click(action('Use message in new session'));
+      await settle();
+      expect(writes()).toEqual([]);
+      const input = r.container.querySelector('#input') as HTMLTextAreaElement;
+      expect(input.value).toBe(prompt);
+      expect(input.disabled).toBe(false);
+      expect(r.container.querySelector('#convo [aria-label="Sandbox"]')).not.toBeNull();
+      // Drafts use the existing per-conversation storage on page switches too.
+      await click(r.container.querySelector('a[href="/settings"]'));
+      await settle();
+      await click(r.container.querySelector('a[href="/"]'));
+      await settle();
+      expect((r.container.querySelector('#input') as HTMLTextAreaElement).value).toBe(prompt);
+      expect(writes()).toEqual([]);
+      await submitForm(r.container.querySelector('#c-reply form'));
+      expect(writes().filter((q) => q.path === '/api/v0/workspaces')).toEqual([]);
+      expect(writes().filter((q) => q.path === '/api/v0/sessions')).toHaveLength(1);
+      expect(sessionBody(svc)).toMatchObject({ workspace: 'ws_original', idempotency_key: expect.stringMatching(/^cockpit-msg-/) });
+      expect(writes().filter((q) => q.path === '/api/v0/turns')).toHaveLength(1);
+      expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt, idempotency_key: sentKey(svc) });
+    } finally {
+      r.unmount();
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('does not offer first-message recovery without a workspace, or for a later failure', async () => {
+    for (const later of [false, true]) {
+      const svc = fakeService({
+        sessions: [row('s1', { ...(later ? { workspace: 'ws_original' } : {}), resumable: false })],
+        events: { s1: [...oneTurn('s1', 'first'), ...(later ? oneTurn('s1', 'second', 2) : [])] },
+        turnFields: { [later ? 'T2-s1' : 'T1-s1']: { agent: 'claude', state: 'failed', error: 'sign-in expired' } },
+      });
+      const r = await mount(svc);
+      expect(r.container.textContent).not.toContain('Use message in new session');
+      r.unmount();
+    }
+  });
+
+  it('keeps the failed record and offers the API error when recovery cannot read the prompt', async () => {
+    const svc = fakeService({
+      sessions: [row('s1', { workspace: 'ws_original', resumable: false })],
+      events: { s1: oneTurn('s1', 'first') },
+      turnFields: { 'T1-s1': { agent: 'claude', state: 'failed' } },
+    });
+    const r = await mount(svc);
+    const normal = svc.fn.getMockImplementation()!;
+    svc.fn.mockImplementation(async (input, init) =>
+      new URL(input).pathname === '/api/v0/turns/T1-s1'
+        ? json({ error: 'the record could not be read' }, 500) : normal(input, init));
+    await click(Array.from(r.container.querySelectorAll('button')).find((b) => b.textContent === 'Use message in new session')!);
+    await settle();
+    expect(r.container.textContent).toContain('the record could not be read');
+    expect(shownSession(r.container)).toBe('s1');
+    expect(svc.reqs.some((q) => q.method === 'POST')).toBe(false);
+    r.unmount();
+  });
+
+  it('does not replace a different conversation when a recovery read finishes late', async () => {
+    const svc = fakeService({
+      sessions: [row('s1', { workspace: 'ws_original', resumable: false }), row('s2', { resumable: true })],
+      events: { s1: oneTurn('s1', 'first'), s2: oneTurn('s2', 'other work') },
+      turnFields: { 'T1-s1': { agent: 'claude', state: 'failed' } },
+    });
+    const r = await mount(svc);
+    const normal = svc.fn.getMockImplementation()!;
+    let finish!: (value: Response) => void;
+    const slow = new Promise<Response>((resolve) => { finish = resolve; });
+    svc.fn.mockImplementation(async (input, init) =>
+      new URL(input).pathname === '/api/v0/turns/T1-s1' ? slow : normal(input, init));
+    await click(Array.from(r.container.querySelectorAll('button')).find((b) => b.textContent === 'Use message in new session')!);
+    await click(r.container.querySelector('.sess[data-session="s2"]'));
+    await settle();
+    await act(async () => finish(json({ turn: { prompt: 'first' } })));
+    await settle();
+    expect(shownSession(r.container)).toBe('s2');
+    expect(r.container.querySelector('#convo')?.textContent).toContain('other work');
+    expect(svc.reqs.some((q) => q.method === 'POST')).toBe(false);
+    r.unmount();
+  });
+
   it('is enabled when the session is resumable, and sends to /turns with session and a pending message', async () => {
     const svc = fakeService({
       sessions: [row('s1', { resumable: true })],

@@ -179,6 +179,8 @@ export interface Answer {
 // answer (reply), and every answer in order (replies), absent until it answered.
 export interface TurnText {
   prompt: string;
+  // The original message before display removes system reminders.
+  rawPrompt?: string;
   reply?: string;
   replies?: Answer[];
   // A turn of the shell agent, once it ended: the end of what its line wrote.

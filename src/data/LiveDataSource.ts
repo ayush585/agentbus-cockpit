@@ -388,6 +388,7 @@ export class LiveDataSource implements DataSource {
     const replies = Array.isArray(t?.replies) ? t.replies.filter((r) => typeof r?.text === 'string' && r.text !== '') : [];
     return {
       prompt: extractCleanPrompt(t?.prompt ?? ''),
+      rawPrompt: t?.prompt ?? '',
       reply: t?.reply || undefined,
       replies: replies.length ? replies : undefined,
       output: typeof t?.output === 'string' && t.output !== '' ? t.output : undefined,

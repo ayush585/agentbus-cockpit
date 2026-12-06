@@ -1321,6 +1321,28 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     if (text === '') draftsRef.current.delete(id);
     else draftsRef.current.set(id, text);
   }, []);
+  // Keep the failed record and reuse its workspace and the normal draft/send
+  // path. No session or turn is created until the person sends.
+  const recoverFirst = async (session: SessionDetail, turn: Turn) => {
+    if (!session.workspace || !dataSource.getTurnText) return;
+    const gen = nextSend();
+    const text = await dataSource.getTurnText(session.id, turn.id);
+    // Reading may outlive a selection or a new draft. Do not replace it.
+    if (gen !== sendGenRef.current) return;
+    const id = ++draftSeq.current;
+    draftsRef.current.set(draftKey(id), text.rawPrompt ?? text.prompt);
+    setAwaitedTurn(null);
+    setAwaitedSession(null);
+    setPanelOpen(false);
+    setDraft({
+      id, workspace: session.workspace, title: session.title,
+      req: {
+        agent: turn.agentId ?? session.first_agent_id ?? session.agent,
+        folder: session.folder, folder_ref: session.folder_ref, mode: session.mode,
+      },
+    });
+    columns.forward('convo');
+  };
   const shownSessionId = shownId;
   const onPending = useCallback(
     (update: PendingUpdate) => {
@@ -1819,12 +1841,17 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
             title: draft.title || 'New session',
             folder: draft.req.folder,
             folder_ref: draft.req.folder_ref,
+            workspace: draft.workspace,
+            mode: draft.req.mode,
+            sandbox: draft.req.mode !== 'direct',
             resumable: true,
             turnsList: [],
           }}
           resumable
           focusOnOpen
           onSend={sendDraft}
+          savedDraft={draftsRef.current.get(draftKey(draft.id))}
+          onDraftChange={onDraftChange}
           pending={pendingBySession[draftKey(draft.id)] ?? NO_PENDING}
           onCancelQueued={cancelQueued}
           onPending={(u: PendingUpdate) => setPendingBySession((m) => ({ ...m, [draftKey(draft.id)]: u(m[draftKey(draft.id)] ?? []) }))}
@@ -1848,6 +1875,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           archived={sessionView.archived}
           open={sessionView.open}
           onSend={sendMessage}
+          onRecoverFirst={sessionView.workspace && dataSource.startInWorkspace && dataSource.getTurnText
+            ? (turn) => recoverFirst(sessionView, turn) : undefined}
+          onSettings={settingsApi ? openSettings : undefined}
           prefill={prefill}
           onPrefillTaken={() => setPrefill(null)}
           savedDraft={draftsRef.current.get(sessionView.id)}
