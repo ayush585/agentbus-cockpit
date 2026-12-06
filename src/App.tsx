@@ -58,6 +58,7 @@ import {
   TurnDetail,
   VersionInfo,
   TurnText,
+  modeOf,
 } from './types';
 
 // Whether page is a page of its own that the source has the routes for:
@@ -1338,7 +1339,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       id, workspace: session.workspace, title: session.title,
       req: {
         agent: turn.agentId ?? session.first_agent_id ?? session.agent,
-        folder: session.folder, folder_ref: session.folder_ref, mode: session.mode,
+        folder: session.folder, folder_ref: session.folder_ref, mode: modeOf(session),
       },
     });
     columns.forward('convo');

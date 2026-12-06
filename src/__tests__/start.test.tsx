@@ -1308,10 +1308,14 @@ describe('New session: name, no first message, folders', () => {
 describe('The prompt box', () => {
   // First-turn recovery finding: gpbcom, AgentBus #57:
   // https://github.com/StaysUp/agentbus/issues/57#issuecomment-7309957049
-  it.each([true, false])('keeps the original first message and workspace in a fresh composer (resumable=%s), with Send explicit', async (resumable) => {
+  it.each([
+    { resumable: true, mode: 'sandbox', sandbox: true },
+    { resumable: false, mode: 'sandbox', sandbox: true },
+    { resumable: true, mode: undefined, sandbox: false },
+  ])('keeps the original first message and workspace in a fresh composer (%j), with Send explicit', async ({ resumable, mode, sandbox }) => {
     const prompt = 'Keep this exact prompt.\n  café <system-reminder>literal text</system-reminder>';
     const svc = fakeService({
-      sessions: [row('s1', { workspace: 'ws_original', folder_ref: 'fld_1', mode: 'sandbox', resumable, first_agent_id: 'claude' })],
+      sessions: [row('s1', { workspace: 'ws_original', folder_ref: 'fld_1', mode, sandbox, resumable, first_agent_id: 'claude' })],
       events: { s1: oneTurn('s1', prompt) },
       turnFields: { 'T1-s1': { agent: 'claude', state: 'failed', error: 'sign-in expired', prompt } },
       folders: [{ ref: 'fld_1', name: 'original-folder', machine: 'machine_a' }],
@@ -1334,7 +1338,8 @@ describe('The prompt box', () => {
       const input = r.container.querySelector('#input') as HTMLTextAreaElement;
       expect(input.value).toBe(prompt);
       expect(input.disabled).toBe(false);
-      expect(r.container.querySelector('#convo [aria-label="Sandbox"]')).not.toBeNull();
+      if (sandbox) expect(r.container.querySelector('#convo [aria-label="Sandbox"]')).not.toBeNull();
+      else expect(r.container.querySelector('#convo .s-sandbox')).toBeNull();
       // Drafts use the existing per-conversation storage on page switches too.
       await click(r.container.querySelector('a[href="/settings"]'));
       await settle();
